@@ -1,10 +1,76 @@
-const ADMIN = { user: "admin", pass: "admin123" }; // change these
 const KEY = "stockroom-data";
 const $ = s => document.querySelector(s);
 
 let db = { products: [], moves: [] };
-try { db = JSON.parse(localStorage.getItem(KEY)) || db; } catch (e) {}
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast("Could not save in this browser"); } };
+let stored = {}, queue = Promise.resolve(), col = null, stopListening = null;
+const ready = window.firebase && firebaseConfig.apiKey !== "PASTE_HERE";
+if (ready) {
+  firebase.initializeApp(firebaseConfig);
+  col = firebase.firestore().collection("stockroom");
+}
+
+// online layout: "data" holds the products, and each month of transactions has its own record
+function pack(d) {
+  const months = {};
+  d.moves.forEach(m => (months["m-" + m.date.slice(0, 7)] ||= []).push(m));
+  const docs = { data: { v: d.v, json: JSON.stringify({ products: d.products }) } };
+  Object.entries(months).forEach(([id, list]) => docs[id] = { json: JSON.stringify(list) });
+  return docs;
+}
+function unpack(docs) {
+  if (!docs.data) return { products: [], moves: [] };
+  const main = JSON.parse(docs.data.json);
+  const months = Object.keys(docs).filter(id => id.startsWith("m-")).sort().flatMap(id => JSON.parse(docs[id].json));
+  const moves = [...(main.moves || []), ...months].sort((a, b) => (a.at || 0) - (b.at || 0));
+  return { products: main.products, moves, v: docs.data.v };
+}
+const read = snap => { const docs = {}; snap.forEach(d => docs[d.id] = d.data()); return docs; };
+
+// writes only if nobody else changed the data since this device last received it
+function save() {
+  const base = db.v || 0;
+  db.v = base + 1;
+  const next = pack(db);
+  queue = queue.then(() => firebase.firestore().runTransaction(async t => {
+    const snap = await t.get(col.doc("data"));
+    if ((snap.data()?.v || 0) !== base) throw new Error("changed on another device");
+    Object.entries(next).forEach(([id, doc]) => {
+      if (id === "data" || doc.json !== stored[id]?.json) t.set(col.doc(id), doc);
+    });
+  })).then(() => { stored = next; }).catch(async e => {
+    try { stored = read(await col.get({ source: "server" })); } catch (x) {}
+    db = unpack(stored);
+    $("#popup")?.close();
+    render();
+    alert("NOT saved: " + e.message + ". Check the latest stock and try again.");
+  });
+}
+
+const typing = () => [...document.querySelectorAll("#view input, #view select")]
+  .some(x => x === document.activeElement || (x.type !== "date" && x.value && x.value !== x.defaultValue && !["pick", "kind"].includes(x.id)));
+
+if (ready) firebase.auth().onAuthStateChanged(user => {
+  stopListening?.();
+  $("#login").hidden = !!user; $("#app").hidden = !user;
+  if (!user) { db = { products: [], moves: [] }; stored = {}; $("#view").innerHTML = ""; return; }
+  stopListening = col.onSnapshot({ includeMetadataChanges: true }, snap => {
+    if (snap.metadata.hasPendingWrites || snap.metadata.fromCache) return;
+    const docs = read(snap);
+    if (!docs.data) {
+      // first ever sign-in: upload what this browser already has
+      let old = null;
+      try { old = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+      if (old?.products?.length && !db.v) { db = { ...old, v: 0 }; save(); }
+    } else if (docs.data.v > (db.v || 0)) {
+      stored = docs;
+      db = unpack(docs);
+      if (JSON.parse(docs.data.json).moves) save(); // move data from the earlier single-record layout
+      if (typing()) return;
+    } else return;
+    render();
+  }, e => alert("Cannot load data: " + e.message));
+  render();
+});
 
 let page = "dashboard", editing = null, from = "", to = "", pick = "", kind = "", erasing = null, code = "";
 const shown = () => db.moves.filter(m => !m.hidden);
@@ -208,7 +274,7 @@ const views = {
       <label>Product<select id="pick">${option("", "All products", pick)}${db.products.map(p => option(p.id, esc(p.name), pick)).join("")}</select></label>
       <label>Type<select id="kind">${option("", "In and out", kind)}${option("in", "Stock in", kind)}${option("out", "Stock out", kind)}</select></label>
       <label>From<input type="date" id="from" value="${from}"></label><label>To<input type="date" id="to" value="${to}"></label>
-      <button data-report>Download PDF</button><button class="alt" data-print>Print</button></div>
+      <button data-report>Download PDF</button><button class="alt" data-backup>Download backup</button><button class="alt" data-print>Print</button></div>
       <h2>Summary by product</h2>${table(["Code", "Product", "Stock in", "Stock out", "Remaining", "Status", "Last stock in", "Last stock out"], products.map(p => {
         const n = stock(p.id, to);
         return `<tr><td>${esc(p.sku)}</td><td>${esc(p.name)}</td><td>${sum(p.id, "in", from, to)}</td><td>${sum(p.id, "out", from, to)}</td><td>${n}</td>
@@ -263,9 +329,12 @@ document.addEventListener("submit", e => {
   if (e.target.id === "receiptForm") return;
   const f = Object.fromEntries(new FormData(e.target));
   if (e.target.id === "loginForm") {
-    if (f.user !== ADMIN.user || f.pass !== ADMIN.pass) return $("#loginError").textContent = "Wrong username or password.";
-    $("#login").hidden = true; $("#app").hidden = false; e.target.reset(); $("#loginError").textContent = "";
-    return render();
+    if (!ready) return $("#loginError").textContent = "Firebase is not set up yet, or there is no internet.";
+    $("#loginError").textContent = "";
+    firebase.auth().signInWithEmailAndPassword(f.user.includes("@") ? f.user.trim() : f.user.trim().toLowerCase() + "@stockroom.example", f.pass)
+      .then(() => e.target.reset())
+      .catch(() => $("#loginError").textContent = "Could not sign in. Check your email, password and internet.");
+    return;
   }
   if (e.target.id === "eraseForm") {
     if (f.typed.trim().toUpperCase() !== code) { e.target.reset(); e.target.typed.placeholder = "Wrong code, try again"; return; }
@@ -292,6 +361,7 @@ document.addEventListener("submit", e => {
     const data = new FormData(e.target), quantities = data.getAll("qty"), totals = {};
     data.getAll("pid").forEach((id, k) => totals[id] = (totals[id] || 0) + +quantities[k]);
     const items = Object.entries(totals).map(([id, qty]) => ({ p: db.products.find(x => x.id === id), qty }));
+    if (items.some(x => !x.p)) { render(); return toast("A product was removed on another device. Choose again"); }
     if (page === "out") {
       // check every product first, so either the whole list is recorded or nothing is
       const short = items.map(({ p, qty }) => {
@@ -348,9 +418,15 @@ document.addEventListener("click", e => {
   else if (d.del) askErase("p:" + d.del);
   else if ("pdf" in d) downloadPdf(b);
   else if (b.id === "theme") setTheme(document.body.classList.toggle("dark"));
-  else if (b.id === "logout") { $("#app").hidden = true; $("#login").hidden = false; page = "dashboard"; $("#view").innerHTML = ""; }
+  else if (b.id === "logout") { firebase.auth().signOut(); $("#app").hidden = true; $("#login").hidden = false; page = "dashboard"; $("#view").innerHTML = ""; }
   else if ("print" in d) print();
   else if ("report" in d) reportPdf();
+  else if ("backup" in d) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], { type: "application/json" }));
+    a.download = `stockroom-backup-${today()}.json`;
+    a.click();
+  }
 });
 
 function reportPdf() {

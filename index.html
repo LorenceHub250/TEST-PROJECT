@@ -12,7 +12,7 @@
   <form id="loginForm" class="panel">
     <h1>Stockroom</h1>
     <p>Sign in as administrator.</p>
-    <label>Username<input name="user" required></label>
+    <label>Email<input name="user" type="email" required></label>
     <label>Password<input name="pass" type="password" required></label>
     <button>Sign in</button>
     <p id="loginError" class="error"></p>
@@ -41,6 +41,10 @@
 <div id="toast" role="status"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
 <script src="script.js"></script>
 </body>
 </html>
