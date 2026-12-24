@@ -13,7 +13,7 @@ if (ready) {
 function pack(d) {
   const months = {};
   d.moves.forEach(m => (months["m-" + m.date.slice(0, 7)] ||= []).push(m));
-  const docs = { data: { v: d.v, json: JSON.stringify({ products: d.products }) } };
+  const docs = { data: { v: d.v, json: JSON.stringify({ products: d.products, gloves: d.gloves }) } };
   Object.entries(months).forEach(([id, list]) => docs[id] = { json: JSON.stringify(list) });
   return docs;
 }
@@ -22,7 +22,17 @@ function unpack(docs) {
   const main = JSON.parse(docs.data.json);
   const months = Object.keys(docs).filter(id => id.startsWith("m-")).sort().flatMap(id => JSON.parse(docs[id].json));
   const moves = [...(main.moves || []), ...months].sort((a, b) => (a.at || 0) - (b.at || 0));
-  return { products: main.products, moves, v: docs.data.v };
+  return { products: main.products, gloves: main.gloves, moves, v: docs.data.v };
+}
+// adds the two glove sizes once; an unused plain "Gloves" product is removed
+function addGloves() {
+  if (db.gloves) return false;
+  const name = p => p.name.toLowerCase().replace(/[^a-z]/g, "");
+  db.products = db.products.filter(p => name(p) !== "gloves" || db.moves.some(m => m.pid === p.id));
+  [["Gloves (Medium)", "GLV-M"], ["Gloves (Small)", "GLV-S"]].forEach(([full, sku]) => {
+    if (!db.products.some(p => name(p) === name({ name: full }))) db.products.push({ id: sku.toLowerCase(), sku, name: full, min: 5 });
+  });
+  return db.gloves = true;
 }
 const read = snap => { const docs = {}; snap.forEach(d => docs[d.id] = d.data()); return docs; };
 
@@ -64,7 +74,7 @@ if (ready) firebase.auth().onAuthStateChanged(user => {
     } else if (docs.data.v > (db.v || 0)) {
       stored = docs;
       db = unpack(docs);
-      if (JSON.parse(docs.data.json).moves) save(); // move data from the earlier single-record layout
+      if (addGloves() || JSON.parse(docs.data.json).moves) save(); // move data from the earlier single-record layout
       if (typing()) return;
     } else return;
     render();
@@ -173,7 +183,7 @@ function calendar() {
 
 // lines of the delivery receipt: [product name, unit]
 const SUPPLIES = [["Dialyzer 15R", "pcs."], ["Dialyzer 18R", "pcs."], ["Heparin", "pcs."], ["NSS", "Boxes."], ["Acid", "Boxes."], ["Bicarb", "Boxes."], ["Bloodlines", "Boxes."], ["Fistula Kit", "Boxes."],
-  ["Needle (Red)", "Boxes."], ["Needle (Blue)", "Boxes."], ["Micropore", "Rolls."], ["Gloves Small", "Boxes."], ["Gloves Medium", "Boxes."], ["Citric Acid", "Kilo."], ["Salt", "Bags."], ["Renalin", "Gallon."], ["Alcohol", "Gallon."]];
+  ["Needle (Red)", "Boxes."], ["Needle (Blue)", "Boxes."], ["Micropore", "Rolls."], ["Gloves (Medium)", "Boxes."], ["Gloves (Small)", "Boxes."], ["Citric Acid", "Kilo."], ["Salt", "Bags."], ["Renalin", "Gallon."], ["Alcohol", "Gallon."]];
 const norm = t => t.toLowerCase().replace(/[^a-z0-9]/g, "");
 let receiptDate = "";
 
@@ -216,6 +226,12 @@ function makeReceipt() {
   SUPPLIES.forEach(([name, unit], k) => {
     if (k === 0) text("Dialyzer:", 30);
     if (k < 2) row(name.split(" ")[1], v("s" + k), unit, 55);
+    else if (name === "Gloves (Medium)") {
+      // one line for both sizes, written as on the paper form: S-10 / M-45
+      const small = v("s" + (k + 1)), medium = v("s" + k);
+      row("Gloves:", [small && "S-" + small, medium && "M-" + medium].filter(Boolean).join(" / "), unit);
+    }
+    else if (name === "Gloves (Small)") return;
     else row(name + ":", v("s" + k), unit);
   });
   f.querySelectorAll("[data-name]").forEach(i => row(i.dataset.name + ":", i.value.trim(), ""));
@@ -397,7 +413,11 @@ document.addEventListener("click", e => {
   else if ("savepdf" in d) makeReceipt()?.save(`delivery-receipt-${receiptDate}.pdf`);
   else if ("supplies" in d) {
     SUPPLIES.forEach(([name], k) => {
-      if (!db.products.some(p => norm(p.name) === norm(name))) db.products.push({ id: "s" + Date.now().toString(36) + k, sku: "SUP-" + String(k + 1).padStart(2, "0"), name, min: 5 });
+      if (!db.products.some(p => norm(p.name) === norm(name))) {
+        let n = k + 1, sku;
+        do sku = "SUP-" + String(n++).padStart(2, "0"); while (db.products.some(p => p.sku === sku));
+        db.products.push({ id: "s" + Date.now().toString(36) + k, sku, name, min: 5 });
+      }
     });
     save(); render(); toast("Receipt supplies added");
   }
