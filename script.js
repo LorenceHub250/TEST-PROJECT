@@ -173,7 +173,7 @@ function calendar() {
 
 // lines of the delivery receipt: [product name, unit]
 const SUPPLIES = [["Dialyzer 15R", "pcs."], ["Dialyzer 18R", "pcs."], ["Heparin", "pcs."], ["NSS", "Boxes."], ["Acid", "Boxes."], ["Bicarb", "Boxes."], ["Bloodlines", "Boxes."], ["Fistula Kit", "Boxes."],
-  ["Needle (Red)", "Boxes."], ["Needle (Blue)", "Boxes."], ["Micropore", "Rolls."], ["Gloves", "Boxes."], ["Citric Acid", "Kilo."], ["Salt", "Bags."], ["Renalin", "Gallon."], ["Alcohol", "Gallon."]];
+  ["Needle (Red)", "Boxes."], ["Needle (Blue)", "Boxes."], ["Micropore", "Rolls."], ["Gloves Small", "Boxes."], ["Gloves Medium", "Boxes."], ["Citric Acid", "Kilo."], ["Salt", "Bags."], ["Renalin", "Gallon."], ["Alcohol", "Gallon."]];
 const norm = t => t.toLowerCase().replace(/[^a-z0-9]/g, "");
 let receiptDate = "";
 
